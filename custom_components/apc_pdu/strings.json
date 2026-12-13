@@ -31,6 +31,11 @@
       "already_configured": "This PDU is already configured."
     }
   },
+  "exceptions": {
+    "outlet_confirmation_required": {
+      "message": "Press the Arm button for outlet {outlet}, then try again within 30 seconds."
+    }
+  },
   "options": {
     "step": {
       "init": {
@@ -38,10 +43,12 @@
         "description": "Changes take effect immediately — no restart required.",
         "data": {
           "outlet_count": "Number of Outlets Override",
+          "protected_outlets": "Outlets to protect",
           "scan_interval": "Poll Interval (seconds)"
         },
         "data_description": {
           "outlet_count": "Set to 0 to auto-detect the outlet count from the PDU. Set a specific number only if auto-detection returns the wrong value.",
+          "protected_outlets": "For each selected outlet, press its Arm button before turning it off or rebooting it. Each press permits a single command within 30 seconds.",
           "scan_interval": "How often Home Assistant polls the PDU to check outlet states. Lower values give faster detection of changes made outside HA, at the cost of slightly more network traffic. Minimum 5 seconds, maximum 300 seconds."
         }
       }

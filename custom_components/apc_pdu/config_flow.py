@@ -7,6 +7,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
 from .const import (
     DOMAIN,
@@ -16,9 +17,11 @@ from .const import (
     CONF_PRIV_PROTOCOL,
     CONF_PRIV_KEY,
     CONF_OUTLET_COUNT,
+    CONF_PROTECTED_OUTLETS,
     CONF_SCAN_INTERVAL,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
+    MAX_OUTLET_COUNT,
     MIN_SCAN_INTERVAL,
     AUTH_PROTOCOLS,
     PRIV_PROTOCOLS,
@@ -150,12 +153,24 @@ class APCPDUOptionsFlow(config_entries.OptionsFlow):
             )
         )
 
+        current_protected = entry.options.get(CONF_PROTECTED_OUTLETS, [])
+
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_OUTLET_COUNT, default=current_outlet_count): vol.All(
-                        int, vol.Range(min=0, max=24)
+                        int, vol.Range(min=0, max=MAX_OUTLET_COUNT)
+                    ),
+                    vol.Optional(
+                        CONF_PROTECTED_OUTLETS, default=current_protected
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                str(outlet) for outlet in range(1, MAX_OUTLET_COUNT + 1)
+                            ],
+                            multiple=True,
+                        )
                     ),
                     vol.Required(CONF_SCAN_INTERVAL, default=current_scan_interval): vol.All(
                         int, vol.Range(min=MIN_SCAN_INTERVAL, max=300)

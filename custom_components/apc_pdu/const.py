@@ -6,11 +6,14 @@ CONF_AUTH_KEY = "auth_key"
 CONF_PRIV_PROTOCOL = "priv_protocol"
 CONF_PRIV_KEY = "priv_key"
 CONF_OUTLET_COUNT = "outlet_count"
+CONF_PROTECTED_OUTLETS = "protected_outlets"
 
 CONF_SCAN_INTERVAL = "scan_interval"
 
 DEFAULT_PORT = 161
 DEFAULT_OUTLET_COUNT = 8
+MAX_OUTLET_COUNT = 24
+CONFIRMATION_TIMEOUT = 30
 DEFAULT_SCAN_INTERVAL = 10
 MIN_SCAN_INTERVAL = 5
 
@@ -24,12 +27,12 @@ OID_OUTLET_NAME    = "1.3.6.1.4.1.318.1.1.4.4.2.1.4"  # sPDUOutletControlName (O
 OID_OUTLET_CONTROL = "1.3.6.1.4.1.318.1.1.4.4.2.1.3"
 CMD_IMMEDIATE_ON = 1
 CMD_IMMEDIATE_OFF = 2
+CMD_IMMEDIATE_REBOOT = 3
 
-# rPDU2 load metrics — confirmed on AP7920
-# rPDU2PhaseStatusCurrent (.1.1.2.1) — Integer, tenths of Amps; divide by 10 for Amps
-# rPDU2PhaseStatusLoadState (.1.1.3.1) — 1=lowLoad 2=normal 3=nearOverload 4=overload
-OID_LOAD_AMPS  = "1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1"
+# rPDU load metrics — confirmed on AP7920
+OID_LOAD_AMPS = "1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1"
 OID_LOAD_STATE = "1.3.6.1.4.1.318.1.1.12.2.3.1.1.3.1"
+OID_POWER_WATTS = "1.3.6.1.4.1.318.1.1.12.1.16.0"
 
 # rPDU identity scalars (all use .0 instance suffix)
 OID_IDENT_NAME             = "1.3.6.1.4.1.318.1.1.12.1.1.0"

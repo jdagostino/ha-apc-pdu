@@ -7,7 +7,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, UnitOfElectricCurrent
+from homeassistant.const import EntityCategory, UnitOfElectricCurrent, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -26,6 +26,7 @@ async def async_setup_entry(
     coordinator: APCPDUCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities([
         APCPDUCurrentSensor(coordinator),
+        APCPDUPowerSensor(coordinator),
         APCPDULoadStateSensor(coordinator),
         APCPDUIdentSensor(coordinator, "PDU Name", "name", "mdi:tag-text"),
         APCPDUIdentSensor(coordinator, "Manufacture Date", "manufacture_date", "mdi:calendar"),
@@ -70,6 +71,27 @@ class APCPDUCurrentSensor(_APCPDUBaseSensor):
     def native_value(self) -> float | None:
         """Return the current draw in Amps."""
         return self.coordinator.load_amps
+
+
+class APCPDUPowerSensor(_APCPDUBaseSensor):
+    """Report the watts returned by the PDU."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_name = "Power"
+
+    def __init__(self, coordinator: APCPDUCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_power_watts"
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success and self.native_value is not None
+
+    @property
+    def native_value(self) -> int | None:
+        return self.coordinator.power_watts
 
 
 class APCPDULoadStateSensor(_APCPDUBaseSensor):

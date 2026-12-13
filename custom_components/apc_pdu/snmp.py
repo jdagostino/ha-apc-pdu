@@ -45,6 +45,7 @@ from .const import (
     OID_OUTLET_CONTROL,
     OID_LOAD_AMPS,
     OID_LOAD_STATE,
+    OID_POWER_WATTS,
     OID_IDENT_NAME,
     OID_IDENT_MODEL,
     OID_IDENT_SERIAL,
@@ -53,6 +54,7 @@ from .const import (
     OID_IDENT_NUM_OUTLETS,
     CMD_IMMEDIATE_ON,
     CMD_IMMEDIATE_OFF,
+    CMD_IMMEDIATE_REBOOT,
 )
 
 AUTH_PROTOCOL_MAP = {
@@ -88,6 +90,16 @@ def _decode_octet_string(val) -> str:
     """Decode a pysnmp OctetString / DisplayString value to a plain string."""
     raw: bytes = val.asOctets() if hasattr(val, "asOctets") else bytes(val)
     return raw.rstrip(b"\x00").decode("ascii", errors="replace").strip()
+
+
+def _nonnegative_int(value) -> int | None:
+    if isinstance(value, (NoSuchObject, NoSuchInstance, EndOfMibView)):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
 
 
 class APCPDUClient:
@@ -157,7 +169,8 @@ class APCPDUClient:
         return self._transport_cache
 
     def close(self) -> None:
-        """Release resources (call on integration unload)."""
+        """Release the SNMP dispatcher and its transport."""
+        self._engine.close_dispatcher()
         self._transport_cache = None
 
     # ------------------------------------------------------------------
@@ -321,76 +334,58 @@ class APCPDUClient:
                     pass
         return result
 
-    async def get_load_metrics(self) -> tuple[float | None, int | None]:
-        """Return (amps, load_state) from a single SNMP GET request.
-
-        amps: total PDU current in Amps (PDU reports tenths; divided by 10), or None.
-        load_state: integer 1–4 (Low Load / Normal / Near Overload / Overload), or None.
-        Both are None when the OID is unsupported or an SNMP error occurs.
-        """
+    async def get_load_metrics(self) -> tuple[float | None, int | None, int | None]:
+        """Read amps, load state and watts in the same SNMP request."""
         _LOGGER.debug("GET load metrics (bulk)")
         async with self._lock:
-            errorIndication, errorStatus, errorIndex, varBinds = await get_cmd(
+            errorIndication, errorStatus, _, varBinds = await get_cmd(
                 self._engine, self._auth, await self._transport(), self._context,
                 ObjectType(ObjectIdentity(OID_LOAD_AMPS)),
                 ObjectType(ObjectIdentity(OID_LOAD_STATE)),
+                ObjectType(ObjectIdentity(OID_POWER_WATTS)),
             )
         if errorIndication or errorStatus:
-            return None, None
-        amps: float | None = None
-        state: int | None = None
-        if len(varBinds) >= 1:
-            _, amp_val = varBinds[0]
-            if not isinstance(amp_val, (NoSuchObject, NoSuchInstance, EndOfMibView)):
-                try:
-                    raw = int(amp_val)
-                    if raw >= 0:
-                        amps = round(raw / 10, 1)
-                except (TypeError, ValueError):
-                    pass  # unexpected non-integer type — leave amps as None
-        if len(varBinds) >= 2:
-            _, state_val = varBinds[1]
-            if not isinstance(state_val, (NoSuchObject, NoSuchInstance, EndOfMibView)):
-                try:
-                    state = int(state_val)
-                except (TypeError, ValueError):
-                    pass  # unexpected non-integer type — leave state as None
-        return amps, state
+            return None, None, None
+        readings: list[int | None] = [None, None, None]
+        for index, (_, value) in enumerate(varBinds[:3]):
+            readings[index] = _nonnegative_int(value)
+        tenths, state, watts = readings
+        return (tenths / 10 if tenths is not None else None), state, watts
 
     # ------------------------------------------------------------------
     # Write
     # ------------------------------------------------------------------
 
     async def set_outlet(self, outlet: int, state: bool) -> None:
-        """Send immediateOn or immediateOff to the specified outlet."""
+        """Send an immediate on or off command to the outlet."""
+        command = CMD_IMMEDIATE_ON if state else CMD_IMMEDIATE_OFF
+        await self._set_outlet_command(outlet, command, retries=2)
+
+    async def reboot_outlet(self, outlet: int) -> None:
+        """Let the PDU cut and restore power with a single SET."""
+        # The PDU may already execute the command if the reply is lost.
+        await self._set_outlet_command(outlet, CMD_IMMEDIATE_REBOOT, retries=0)
+
+    async def _set_outlet_command(self, outlet: int, expected: int, *, retries: int) -> None:
         if outlet < 1:
             raise ValueError(f"Outlet number must be >= 1, got {outlet}")
         oid = f"{OID_OUTLET_CONTROL}.{outlet}"
-        expected = CMD_IMMEDIATE_ON if state else CMD_IMMEDIATE_OFF
-        value = Integer32(expected)
-        _LOGGER.debug("SET %s = %s (outlet %s -> %s)", oid, value, outlet, "on" if state else "off")
+        _LOGGER.debug("SET %s = %s (outlet %s)", oid, expected, outlet)
 
-        # pysnmp's asyncio HLAPI leaves an engine in a state where subsequent
-        # SETs return a "successful" varBinds echo but no UDP packet reaches
-        # the PDU — the first toggle works, every later toggle is a silent
-        # no-op until the integration is reloaded. Invalidating only the
-        # cached transport was not enough. The only reliable workaround is a
-        # brand-new SnmpEngine per write; the long-lived ``self._engine``
-        # stays dedicated to coordinator polling.
-        loop = asyncio.get_running_loop()
-        write_engine = await loop.run_in_executor(None, self._make_fresh_engine)
-
-        async with self._lock:
-            try:
+        # Use a fresh engine for each write. Reusing it can produce a reply
+        # without sending a second SET on some pysnmp versions.
+        write_engine = await asyncio.to_thread(self._make_fresh_engine)
+        try:
+            target = await UdpTransportTarget.create(
+                (self._host, self._port), timeout=5, retries=retries
+            )
+            async with self._lock:
                 errorIndication, errorStatus, errorIndex, varBinds = await set_cmd(
-                    write_engine, self._auth, await self._transport(), self._context,
-                    ObjectType(ObjectIdentity(oid), value),
+                    write_engine, self._auth, target, self._context,
+                    ObjectType(ObjectIdentity(oid), Integer32(expected)),
                 )
-            finally:
-                # The cached transport's UDP socket was registered with
-                # write_engine's dispatcher, which we're about to drop —
-                # force the next operation to create a fresh transport too.
-                self._transport_cache = None
+        finally:
+            write_engine.close_dispatcher()
         if errorIndication:
             raise RuntimeError(f"SNMP error: {errorIndication}")
         if errorStatus:
@@ -415,4 +410,4 @@ class APCPDUClient:
                 f"SET outlet {outlet} — PDU did not echo expected value "
                 f"(sent {expected}, got {echoed})"
             )
-        _LOGGER.debug("SET outlet %s -> %s OK", outlet, "on" if state else "off")
+        _LOGGER.debug("SET outlet %s acknowledged command %s", outlet, expected)

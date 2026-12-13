@@ -62,7 +62,7 @@ class APCPDUOutletSwitch(CoordinatorEntity[APCPDUCoordinator], SwitchEntity):
         The regular coordinator poll will confirm the real state within the
         configured poll interval.
         """
-        await self.coordinator.client.set_outlet(self._outlet, True)
+        await self.coordinator.async_set_outlet(self._outlet, True)
         self.coordinator.data[self._outlet] = True
         self.async_write_ha_state()
 
@@ -71,7 +71,7 @@ class APCPDUOutletSwitch(CoordinatorEntity[APCPDUCoordinator], SwitchEntity):
 
         Same reasoning as async_turn_on — no immediate re-poll.
         """
-        await self.coordinator.client.set_outlet(self._outlet, False)
+        await self.coordinator.async_set_outlet(self._outlet, False)
         self.coordinator.data[self._outlet] = False
         self.async_write_ha_state()
 

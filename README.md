@@ -12,8 +12,9 @@ Should also work on other APC sPDU/rPDU-series devices that expose the PowerNet 
 
 ## Features
 
-- **On/Off control** per outlet as HA Switch entities
-- **Current draw** sensor (total PDU load in Amps)
+- **On/Off control** and a **Reboot** button for each outlet
+- **Optional confirmation** before powering off or rebooting selected outlets
+- **Current** (A) and **Power** (W) sensors for the total PDU load
 - **Load status** sensor (Low Load / Normal / Near Overload / Overload)
 - Outlet names pulled from the PDU (falls back to "Outlet N" if blank)
 - PDU name auto-detected during setup from `rPDUIdentName` (can be overridden)
@@ -48,7 +49,7 @@ Before adding the integration, create an SNMPv3 user on the PDU via its web inte
 
 ## Installation
 
-### HACS (recommended)
+### HACS (upstream release)
 
 1. In Home Assistant, open **HACS → Integrations**.
 2. Click the three-dot menu in the top-right corner and choose **Custom repositories**.
@@ -59,14 +60,15 @@ Before adding the integration, create an SNMPv3 user on the PDU via its web inte
 
 > Once the repository is listed in the default HACS store you will be able to find it directly without adding a custom repository.
 
-### Manual
+### Manual install from this fork
 
-1. Copy the `custom_components/apc_pdu/` folder into your HA configuration directory:
+1. Copy `custom_components/apc_pdu/` from this checkout to your HA configuration directory:
    ```
    config/
    └── custom_components/
        └── apc_pdu/
            ├── __init__.py
+           ├── button.py
            ├── config_flow.py
            ├── const.py
            ├── coordinator.py
@@ -123,8 +125,9 @@ To adjust settings on an already-configured PDU without removing and re-adding i
 |---|---|---|
 | Number of Outlets | Override the auto-detected outlet count. Set to `0` to use auto-detection. | `0` |
 | Poll Interval (seconds) | How often to poll the PDU (5–300 s) | `10` |
+| Outlets to protect | Select outlets by number to require a separate arm action before power-off or reboot. | Empty |
 
-The integration reloads automatically when you save — no full HA restart needed.
+Home Assistant reloads the device when you save.
 
 ---
 
@@ -144,13 +147,33 @@ All outlets from the same PDU are grouped under one device entry.
 
 Outlet names are read from the PDU once at integration load. If you rename an outlet on the PDU, reload the integration to pick up the change (**Settings → Devices & Services → APC PDU → ⋮ → Reload**).
 
+### Reboot and confirmation
+
+Open the PDU's device page in Home Assistant. Under **Configuration**, press
+**Reboot** for the outlet you need to cycle. Home Assistant sends a single SNMP
+SET with value `3`. The PDU waits its configured reboot duration before restoring
+power, even if Home Assistant loses its connection. If the PDU's reply times
+out, check the outlet before trying again.
+
+For a protected outlet, press its **Arm** button first. Within 30 seconds,
+turn that outlet off or press its **Reboot** button. Either action uses up the
+approval, even if the SNMP request fails. You can still turn the outlet on
+without arming it. Reloading the integration clears the approvals.
+
+The window applies to the outlet, so any Home Assistant caller can use it once
+it is open. The guard also checks automations using the outlet's entities. If
+you act through the PDU web UI or another SNMP client, Home Assistant is outside
+that request path. For routine server maintenance, shut down the operating
+system cleanly. Test power cycling with a spare outlet first.
+
 ### Sensors
 
-Two live-polling sensors per PDU:
+Use these readings to track the PDU load:
 
 | Entity | Device Class | Unit | Description |
 |---|---|---|---|
-| Current | `current` | A | Total PDU load in Amps, polled every scan interval |
+| Current | `current` | A | Total PDU current |
+| Power | `power` | W | Total watts from the PDU. Older models may estimate this using configured voltage and power factor. |
 | Load Status | `enum` | — | `Low Load` / `Normal` / `Near Overload` / `Overload` |
 
 Three diagnostic sensors per PDU (visible in the entity list, hidden from dashboards by default):
@@ -234,8 +257,8 @@ DEBUG GET 1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1 — type: Integer32  value: 23
 
 **Switching an outlet on/off:**
 ```
-DEBUG SET 1.3.6.1.4.1.318.1.1.4.4.2.1.3.3 = 1 (outlet 3 -> on)
-DEBUG SET outlet 3 -> on OK
+DEBUG SET 1.3.6.1.4.1.318.1.1.4.4.2.1.3.3 = 1 (outlet 3)
+DEBUG SET outlet 3 acknowledged command 1
 ```
 
 ### Common errors and fixes
@@ -270,6 +293,7 @@ Where `{n}` is the 1-based outlet index (1–8 for the AP7920).
 | Purpose | OID | Values |
 |---|---|---|
 | Total current draw | `1.3.6.1.4.1.318.1.1.12.2.3.1.1.2.1` | Integer, tenths of Amps (e.g. `23` = 2.3 A) |
+| Total power | `1.3.6.1.4.1.318.1.1.12.1.16.0` | Integer, watts. If the firmware does not expose it, Home Assistant marks Power unavailable. |
 | Load state | `1.3.6.1.4.1.318.1.1.12.2.3.1.1.3.1` | `1`=Low Load, `2`=Normal, `3`=Near Overload, `4`=Overload |
 
 ### Device identity (scalar, all use `.0` instance suffix)

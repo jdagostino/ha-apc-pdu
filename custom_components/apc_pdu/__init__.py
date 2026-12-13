@@ -16,6 +16,7 @@ from .const import (
     CONF_PRIV_PROTOCOL,
     CONF_PRIV_KEY,
     CONF_OUTLET_COUNT,
+    CONF_PROTECTED_OUTLETS,
     CONF_SCAN_INTERVAL,
     DEFAULT_OUTLET_COUNT,
     DEFAULT_SCAN_INTERVAL,
@@ -25,7 +26,7 @@ from .snmp import APCPDUClient
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SWITCH, Platform.SENSOR]
+PLATFORMS = [Platform.SWITCH, Platform.SENSOR, Platform.BUTTON]
 
 
 def _get_option(entry: ConfigEntry, key: str, default):
@@ -81,7 +82,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 entry.data[CONF_HOST], DEFAULT_OUTLET_COUNT,
             )
 
-    coordinator = APCPDUCoordinator(hass, client, entry, outlet_count, scan_interval)
+    protected_outlets = frozenset(
+        int(outlet) for outlet in _get_option(entry, CONF_PROTECTED_OUTLETS, [])
+    )
+    coordinator = APCPDUCoordinator(
+        hass, client, entry, outlet_count, scan_interval, protected_outlets
+    )
 
     # Fetch outlet names once at setup — not re-polled on every state update.
     # Gracefully fall back to "Outlet N" labels if the PDU doesn't support the
